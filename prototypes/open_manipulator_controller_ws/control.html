@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenManipulator Control</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #171b21; --line: #262c35; --text: #e6e9ee; --muted: #8b94a3;
+    --accent: #4f9dff; --ok: #3ccf8e; --warn: #f5b942; --err: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; font-weight: 600; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--err); display: inline-block; }
+  .dot.on { background: var(--ok); } .dot.busy { background: var(--warn); }
+  input, select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
+  input:focus, select:focus { outline: 1px solid var(--accent); }
+  button { background: #222833; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 14px; font: inherit; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { border-color: var(--err); color: var(--err); }
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; padding: 20px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .card h2 { font-size: 15px; margin: 0; display: flex; justify-content: space-between; align-items: baseline; }
+  .card h2 code { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  label { color: var(--muted); font-size: 12px; }
+  .status { font-size: 13px; padding: 6px 10px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); }
+  .status.active { border-color: var(--warn); color: var(--warn); }
+  .status.done { border-color: var(--ok); color: var(--ok); }
+  .status.fail { border-color: var(--err); color: var(--err); }
+  pre { margin: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; min-height: 38px; max-height: 180px; overflow: auto; }
+  .sub { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  #log { grid-column: 1 / -1; }
+  #log pre { max-height: 220px; }
+  .spacer { flex: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>OpenManipulator</h1>
+  <span class="dot" id="connDot"></span>
+  <span id="connText">Disconnected</span>
+  <span class="spacer"></span>
+  <label for="url">rosbridge</label>
+  <input id="url" size="28">
+  <button id="connectBtn" class="primary">Connect</button>
+  <label for="numMode" title="How the effort / duration fields are sent. Your CLI examples quote them ('2.0'); if goals are rejected with a type error, switch this.">Numeric fields as</label>
+  <select id="numMode">
+    <option value="number">number (float64)</option>
+    <option value="string">string</option>
+  </select>
+</header>
+
+<main>
+  <!-- Gripper -->
+  <section class="card" id="gripperCard">
+    <h2>Gripper <code>/gripper_control</code></h2>
+    <div class="row">
+      <label for="effort">Effort</label>
+      <input id="effort" type="number" step="0.1" value="2.0" style="width:80px">
+    </div>
+    <div class="row">
+      <button data-cmd="open">Open</button>
+      <button data-cmd="close">Close</button>
+      <span class="spacer"></span>
+      <button class="danger cancel" disabled>Cancel</button>
+    </div>
+    <div class="status">Idle</div>
+    <div><div class="sub">Feedback</div><pre class="feedback">—</pre></div>
+    <div><div class="sub">Result</div><pre class="result">—</pre></div>
+  </section>
+
+  <!-- Arm -->
+  <section class="card" id="armCard">
+    <h2>Arm <code>/move_to_position</code></h2>
+    <div class="row">
+      <label for="duration">Duration (s)</label>
+      <input id="duration" type="number" step="0.5" value="4.0" style="width:80px">
+    </div>
+    <div class="row">
+      <button data-pos="home">home</button>
+      <button data-pos="safe">safe</button>
+      <button data-pos="zero">zero</button>
+      <button data-pos="pick_left">pick_left</button>
+      <button data-pos="pick_right">pick_right</button>
+    </div>
+    <div class="row">
+      <input id="customPos" placeholder="other position_name" style="flex:1">
+      <button id="customPosBtn">Go</button>
+      <button class="danger cancel" disabled>Cancel</button>
+    </div>
+    <div class="status">Idle</div>
+    <div><div class="sub">Feedback</div><pre class="feedback">—</pre></div>
+    <div><div class="sub">Result</div><pre class="result">—</pre></div>
+  </section>
+
+  <section class="card" id="log">
+    <h2>Log <button id="clearLog" style="padding:3px 10px;font-size:12px">Clear</button></h2>
+    <pre id="logText"></pre>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = (s, el = document) => el.querySelector(s);
+  const urlInput = $('#url');
+  const host = location.hostname || 'localhost';
+  urlInput.value = localStorageGet('rosbridgeUrl') || `ws://${host}:9090`;
+  const numMode = $('#numMode');
+  numMode.value = localStorageGet('numMode') || 'number';
+  numMode.addEventListener('change', () => localStorageSet('numMode', numMode.value));
+
+  function localStorageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+  function localStorageSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
+
+  // ---------- logging ----------
+  const logEl = $('#logText');
+  function log(msg, level = 'info') {
+    const t = new Date().toLocaleTimeString();
+    const prefix = level === 'error' ? '✖' : level === 'ok' ? '✔' : '•';
+    logEl.textContent = `${t} ${prefix} ${msg}\n` + logEl.textContent;
+  }
+  $('#clearLog').onclick = () => (logEl.textContent = '');
+
+  window.addEventListener('error', e => log(`Page error: ${e.message}`, 'error'));
+
+  // ---------- minimal rosbridge client (plain WebSocket, rosbridge v2 protocol) ----------
+  // Ops used: send_action_goal -> action_feedback / action_result, cancel_action_goal, status
+  let ws = null;
+  let idCounter = 0;
+  const handlers = new Map();          // request id -> handler(msg)
+
+  function wsSend(obj) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) throw new Error('Not connected');
+    ws.send(JSON.stringify(obj));
+  }
+
+  function onMessage(ev) {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.op === 'status') {                         // rosbridge errors/warnings
+      log(`rosbridge ${msg.level || 'status'}: ${msg.msg}`, msg.level === 'error' ? 'error' : 'info');
+      const h = msg.id && handlers.get(msg.id);
+      if (h && msg.level === 'error') h({ op: 'error', error: msg.msg });
+      return;
+    }
+    const h = msg.id && handlers.get(msg.id);
+    if (h) h(msg);
+  }
+
+  // ---------- connection ----------
+  const dot = $('#connDot'), connText = $('#connText'), connectBtn = $('#connectBtn');
+
+  function setConn(state, text) {
+    dot.className = 'dot' + (state === 'on' ? ' on' : state === 'busy' ? ' busy' : '');
+    connText.textContent = text;
+    connectBtn.textContent = state === 'off' ? 'Connect' : 'Disconnect';
+    document.querySelectorAll('[data-cmd],[data-pos],#customPosBtn').forEach(b => (b.disabled = state !== 'on'));
+  }
+  setConn('off', 'Disconnected');
+
+  connectBtn.onclick = () => {
+    if (ws) { ws.close(); return; }
+    const url = urlInput.value.trim();
+    localStorageSet('rosbridgeUrl', url);
+    setConn('busy', 'Connecting…');
+    try { ws = new WebSocket(url); }
+    catch (e) { log(`Bad URL: ${e.message}`, 'error'); ws = null; setConn('off', 'Disconnected'); return; }
+    ws.onopen = () => { setConn('on', 'Connected'); log(`Connected to ${url}`, 'ok'); };
+    ws.onerror = () => log(`Connection error (${url}). Is rosbridge running?`, 'error');
+    ws.onmessage = onMessage;
+    ws.onclose = () => {
+      setConn('off', 'Disconnected'); ws = null; handlers.clear();
+      Object.values(controllers).forEach(c => c.reset('Connection closed'));
+      log('Disconnected');
+    };
+  };
+
+  // ---------- action controller ----------
+  const STATUS = { 1: 'ACCEPTED', 2: 'EXECUTING', 3: 'CANCELING', 4: 'SUCCEEDED', 5: 'CANCELED', 6: 'ABORTED' };
+
+  function makeController(card, name, type) {
+    const statusEl = $('.status', card), fbEl = $('.feedback', card), resEl = $('.result', card);
+    const cancelBtn = $('.cancel', card);
+    let currentId = null;
+
+    function setStatus(text, cls = '') { statusEl.textContent = text; statusEl.className = 'status ' + cls; }
+    function finish() { if (currentId) handlers.delete(currentId); currentId = null; cancelBtn.disabled = true; }
+
+    function send(goal, label) {
+      try {
+        const id = `send_action_goal:${name}:${++idCounter}`;
+        const started = performance.now();
+        const elapsed = () => ((performance.now() - started) / 1000).toFixed(1) + ' s';
+        if (currentId) handlers.delete(currentId);      // stop tracking an older goal on this action
+        currentId = id;
+        fbEl.textContent = '—'; resEl.textContent = '—';
+        setStatus(`Sent: ${label}`, 'active');
+
+        handlers.set(id, msg => {
+          if (msg.op === 'action_feedback') {
+            setStatus(`Running: ${label} (${elapsed()})`, 'active');
+            fbEl.textContent = JSON.stringify(msg.values, null, 2);
+          } else if (msg.op === 'action_result') {
+            const st = STATUS[msg.status] || (msg.status !== undefined ? `status ${msg.status}` : '');
+            resEl.textContent = JSON.stringify(msg.values, null, 2);
+            const ok = msg.result !== false && (msg.status === undefined || msg.status === 4);
+            setStatus(`${ok ? 'Finished' : 'Ended'}: ${label} ${st ? '— ' + st : ''} (${elapsed()})`, ok ? 'done' : 'fail');
+            log(`${name} ${label}: ${st || (ok ? 'done' : 'failed')}`, ok ? 'ok' : 'error');
+            finish();
+          } else if (msg.op === 'error') {
+            resEl.textContent = msg.error;
+            setStatus(`Failed: ${label}`, 'fail');
+            if (/type|expected|mismatch/i.test(msg.error || '')) {
+              log(`Hint: try switching "Numeric fields as" to "${numMode.value === 'number' ? 'string' : 'number'}".`);
+            }
+            finish();
+          }
+        });
+
+        wsSend({ op: 'send_action_goal', id, action: name, action_type: type, args: goal, feedback: true });
+        log(`${name} ← ${JSON.stringify(goal)}`);
+        cancelBtn.disabled = false;
+      } catch (e) {
+        setStatus(`Error: ${e.message}`, 'fail');
+        log(`${name}: ${e.message}`, 'error');
+        finish();
+      }
+    }
+
+    cancelBtn.onclick = () => {
+      if (!currentId) return;
+      try {
+        wsSend({ op: 'cancel_action_goal', id: currentId, action: name });
+        log(`${name}: cancel requested`);
+        setStatus('Cancel requested…', 'active');
+      } catch (e) { log(`${name}: ${e.message}`, 'error'); }
+    };
+
+    return { send, reset(msg) { finish(); setStatus(msg || 'Idle'); } };
+  }
+
+  const controllers = {
+    gripper: makeController($('#gripperCard'), '/gripper_control', 'open_manipulator_controller/action/GripperControl'),
+    arm:     makeController($('#armCard'), '/move_to_position', 'open_manipulator_controller/action/MoveToPosition'),
+  };
+
+  function num(inputId) {
+    const v = parseFloat($(inputId).value);
+    const n = Number.isFinite(v) ? v : 0;
+    return numMode.value === 'string' ? n.toFixed(Math.max(1, ($(inputId).value.split('.')[1] || '').length)) : n;
+  }
+
+  // ---------- wiring ----------
+  document.querySelectorAll('[data-cmd]').forEach(btn => {
+    btn.onclick = () => controllers.gripper.send({ command: btn.dataset.cmd, effort: num('#effort') }, btn.dataset.cmd);
+  });
+  document.querySelectorAll('[data-pos]').forEach(btn => {
+    btn.onclick = () => controllers.arm.send({ position_name: btn.dataset.pos, duration: num('#duration') }, btn.dataset.pos);
+  });
+  const goCustom = () => {
+    const p = $('#customPos').value.trim();
+    if (p) controllers.arm.send({ position_name: p, duration: num('#duration') }, p);
+  };
+  $('#customPosBtn').onclick = goCustom;
+  $('#customPos').addEventListener('keydown', e => { if (e.key === 'Enter') goCustom(); });
+})();
+</script>
+</body>
+</html>
