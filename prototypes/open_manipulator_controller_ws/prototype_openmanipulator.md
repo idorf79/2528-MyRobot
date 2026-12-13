@@ -69,3 +69,19 @@ source install/setup.bash
 
 ros2 run open_manipulator_controller example_client
 ```
+
+### Start webserver to control the robot arm
+
+First start a ROS2-2-websocket bridge ('sudo apt install ros-jazzy-rosbridge-suite').
+
+```bash
+ros2 launch rosbridge_server rosbridge_websocket_launch.xml \
+  call_services_in_new_thread:=true send_action_goals_in_new_thread:=true
+```
+
+```bash
+cd ~/projects/MyREnSRobot/prototypes/open_manipulator_controller_ws/
+python3 -m http.server
+```
+
+Goto: 'http://localhost:8000'
